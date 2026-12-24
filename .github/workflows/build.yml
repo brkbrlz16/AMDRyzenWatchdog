@@ -1,4 +1,4 @@
-name: Build RyzenResetReason
+name: Build AMDRyzenWatchdog
 
 on:
   push:
@@ -24,9 +24,9 @@ jobs:
 
       - name: Check the kext
         run: |
-          BIN=build/RyzenResetReason.kext/Contents/MacOS/RyzenResetReason
+          BIN=build/AMDRyzenWatchdog.kext/Contents/MacOS/AMDRyzenWatchdog
           file "$BIN"
-          plutil -lint build/RyzenResetReason.kext/Contents/Info.plist
+          plutil -lint build/AMDRyzenWatchdog.kext/Contents/Info.plist
           echo "--- imported symbols ---"
           nm -u "$BIN" | c++filt
           # A kext must not import these: the kernel does not export them.
@@ -40,12 +40,12 @@ jobs:
       - name: Zip
         run: |
           mkdir -p out
-          cp -R build/RyzenResetReason.kext out/
-          cp reset-reason.sh README.md out/
-          ditto -c -k out RyzenResetReason.zip
+          cp -R build/AMDRyzenWatchdog.kext out/
+          cp ryzen-watchdog.sh README.md out/
+          ditto -c -k out AMDRyzenWatchdog.zip
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: RyzenResetReason
-          path: RyzenResetReason.zip
+          name: AMDRyzenWatchdog
+          path: AMDRyzenWatchdog.zip
