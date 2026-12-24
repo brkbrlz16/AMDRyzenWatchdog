@@ -1,10 +1,10 @@
-# Builds RyzenResetReason.kext with the command-line tools (no Xcode project).
+# Builds AMDRyzenWatchdog.kext with the command-line tools (no Xcode project).
 # Needs acidanthera/MacKernelSDK checked out next to this file:
 #   git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git
 
-NAME    := RyzenResetReason
+NAME    := AMDRyzenWatchdog
 SDK     ?= MacKernelSDK
-SRC     := RyzenResetReason
+SRC     := AMDRyzenWatchdog
 BUILD   := build
 KEXT    := $(BUILD)/$(NAME).kext
 TARGET  := -target x86_64-apple-macos10.15
@@ -34,7 +34,7 @@ all: $(KEXT)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/$(NAME).o: $(SRC)/$(NAME).cpp $(SRC)/$(NAME).hpp $(SRC)/ResetDecode.hpp | $(BUILD)
+$(BUILD)/$(NAME).o: $(SRC)/$(NAME).cpp $(SRC)/$(NAME).hpp $(SRC)/ResetDecode.hpp $(SRC)/WatchdogHw.hpp | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(INFO): $(SRC)/kmod_info.c | $(BUILD)
