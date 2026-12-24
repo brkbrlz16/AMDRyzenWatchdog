@@ -35,7 +35,7 @@
 #define super IOService
 OSDefineMetaClassAndStructors(AMDRyzenWatchdog, IOService)
 
-static const char *const kVersion = "0.2.0";
+static const char *const kVersion = "0.2.1";
 
 static constexpr uint64_t kSecond    = 1000000000ULL;
 static constexpr uint32_t kTestValue = 1;
@@ -160,7 +160,7 @@ bool AMDRyzenWatchdog::start(IOService *provider) {
     const bool enabled = enable == kOSBooleanTrue;
     OSSafeReleaseNULL(enable);
     if (!enabled) {
-        setProperty("Watchdog", "Off (EnableWatchdog is not set)");
+        setProperty("Watchdog", "Off (EnableWatchdog is false)");
         return true;
     }
 

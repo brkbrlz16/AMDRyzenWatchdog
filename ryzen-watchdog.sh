@@ -33,6 +33,10 @@ clean_shutdown() {
     esac
 }
 
+# True if the watchdog did the reset: $1 is the reason, $2 what clean_shutdown said
+FROZEN="because macOS was frozen (or the watchdog test was run)"
+ran_out() { [ "$2" = no ] && case "$1" in *"hardware watchdog timer ran out"*) true ;; *) false ;; esac; }
+
 need_kext() {
     if ! load; then
         echo "AMDRyzenWatchdog is not loaded."
@@ -49,17 +53,25 @@ need_kext() {
 }
 
 show() {
+    local reason clean state
     need_kext
+    reason=$(prop "Last reset")
+    clean=$(clean_shutdown)
+    state=$(prop "Watchdog")
     echo "Why the machine last reset or powered off:"
-    prop "Last reset" | awk '{ n = split($0, r, "; "); for (i = 1; i <= n; i++) print "  - " r[i] }'
+    printf '%s\n' "$reason" | awk '{ n = split($0, r, "; "); for (i = 1; i <= n; i++) print "  - " r[i] }'
     [ -n "$(prop "Last reset note")" ] && echo "  Note: $(prop "Last reset note")."
-    case "$(clean_shutdown)" in
-        yes) echo "  macOS shut down cleanly before that." ;;
-        no)  echo "  macOS did NOT shut down cleanly: forced off, frozen, kernel panic or power loss." ;;
-        *)   echo "  Whether macOS shut down cleanly is unknown." ;;
-    esac
+    if ran_out "$reason" "$clean"; then
+        echo "  That happened $FROZEN."
+    else
+        case "$clean" in
+            yes) echo "  macOS shut down cleanly before that." ;;
+            no)  echo "  macOS did NOT shut down cleanly: forced off, frozen, kernel panic or power loss." ;;
+            *)   echo "  Whether macOS shut down cleanly is unknown." ;;
+        esac
+    fi
     echo
-    echo "Watchdog: $(prop "Watchdog")"
+    echo "Watchdog: $state"
     if [ -n "$(prop "Timeout seconds")" ]; then
         echo "  Signal every $(prop "Signal seconds") s, reset after $(prop "Timeout seconds") s without one"
         [ -n "$(prop "Signals sent")" ] &&
@@ -67,7 +79,8 @@ show() {
     fi
     [ -n "$(prop "Watchdog note")" ] && echo "  Note: $(prop "Watchdog note")."
     [ -n "$(prop "Watchdog conflict")" ] && echo "  Address used by: $(prop "Watchdog conflict")"
-    echo "  Hardware at boot: $(prop "Watchdog hardware")"
+    # How the BIOS left it only matters while the kext isn't using it
+    case "$state" in Running*) ;; *) echo "  Hardware: $(prop "Watchdog hardware")" ;; esac
     echo
     echo "Raw values: $(prop "Last reset raw"), $(prop "Watchdog raw")"
     echo "Kext version: $(prop "Version")"
@@ -75,14 +88,19 @@ show() {
 
 # Adds the current boot to the history, once.
 record() {
-    local boot sec when text
+    local boot sec when text clean
     load && [ "$(prop "Status")" = "OK" ] || return 1
     boot=$(sysctl -n kern.bootsessionuuid)
     [ -n "$boot" ] && [ "$boot" = "$(cat "$LASTBOOT" 2>/dev/null)" ] && return 0
     sec=$(sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p')
     when=$(date -r "${sec:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null)
     text=$(prop "Last reset")
-    [ "$(clean_shutdown)" = no ] && text="$text, but macOS did NOT shut down cleanly"
+    clean=$(clean_shutdown)
+    if ran_out "$text" "$clean"; then
+        text="$text $FROZEN"
+    elif [ "$clean" = no ]; then
+        text="$text, but macOS did NOT shut down cleanly"
+    fi
     mkdir -p "$DIR"
     echo "${when:-unknown time}  $text  [$(prop "Last reset raw")]" >> "$HISTORY"
     echo "$boot" > "$LASTBOOT"

@@ -95,7 +95,7 @@ static inline const char *describeWatchdog(const WatchdogRegs &r) {
     if (!r.ctrlRead || r.ctrl == 0xFFFFFFFFu)
         return "Its registers are hidden, so its state is unknown";
     if ((r.pm03 & kWdtOffMask) || !(r.pm00 & kDecodeWdtOn))
-        return "Switched off by the firmware (may be possible to switch on)";
+        return "Present. The BIOS left it off, which is normal";
     if (r.ctrl & kWdtDisabled)
         return "Reports itself as disabled (probably not usable)";
     if (r.ctrl & kWdtRunning)

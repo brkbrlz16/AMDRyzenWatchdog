@@ -24,6 +24,15 @@ macOS normally gets the first chance and can save its panic log.
 - AMD Zen processor (family 17h or newer). On anything else it does nothing.
 - macOS 10.15 or newer. Developed on macOS 26 Tahoe.
 
+## Tested on
+
+| Machine | CPU | macOS | Result |
+|---|---|---|---|
+| Huawei MateBook 16 | Ryzen 7 5800H | 26.7.1 Tahoe | Reset reason, sleep and wake, and the watchdog test all work |
+
+If you try it on something else, please open an issue with the script's output,
+whether it works or not.
+
 ## Install
 
 1. Copy `AMDRyzenWatchdog.kext` to `EFI/OC/Kexts`.
@@ -66,7 +75,8 @@ when nothing important is open.
 | `TimeoutSeconds` | 120 | 30 to 600, at least twice `SignalSeconds` |
 
 Invalid times fall back to the defaults. Updating the kext replaces
-`Info.plist`, so set these again afterwards.
+`Info.plist`, so set these again afterwards. If you use the history, also run
+`bash ryzen-watchdog.sh install` again, so it uses the new script.
 
 **After a freeze, wait for the timeout before holding the power button.**
 Otherwise the reason is lost.
