@@ -22,10 +22,10 @@ prop() {
 }
 
 # macOS logs a "shutdown" line for every clean shutdown and restart, so the
-# line before the current boot shows how the previous session ended.
+# line before the latest boot shows how the previous session ended.
 clean_shutdown() {
     local before
-    before=$(last reboot shutdown | awk 'NF { n++; if (n == 2) { print $1; exit } }')
+    before=$(last reboot shutdown | awk 'boot && NF { print $1; exit } $1 == "reboot" { boot = 1 }')
     case "$before" in
         shutdown) echo yes ;;
         reboot)   echo no ;;
@@ -36,6 +36,14 @@ clean_shutdown() {
 # True if the watchdog did the reset: $1 is the reason, $2 what clean_shutdown said
 FROZEN="because macOS was frozen (or the watchdog test was run)"
 ran_out() { [ "$2" = no ] && case "$1" in *"hardware watchdog timer ran out"*) true ;; *) false ;; esac; }
+
+# The history belongs to a user, so root would put it in the wrong place.
+not_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "Run this without sudo."
+        exit 1
+    fi
+}
 
 need_kext() {
     if ! load; then
@@ -72,11 +80,11 @@ show() {
     fi
     echo
     echo "Watchdog: $state"
-    if [ -n "$(prop "Timeout seconds")" ]; then
+    case "$state" in Off*|"Not started"*) ;; *)
         echo "  Signal every $(prop "Signal seconds") s, reset after $(prop "Timeout seconds") s without one"
         [ -n "$(prop "Signals sent")" ] &&
             echo "  Signals sent: $(prop "Signals sent"), seconds left at the last one: $(prop "Seconds left at last signal")"
-    fi
+    esac
     [ -n "$(prop "Watchdog note")" ] && echo "  Note: $(prop "Watchdog note")."
     [ -n "$(prop "Watchdog conflict")" ] && echo "  Address used by: $(prop "Watchdog conflict")"
     # How the BIOS left it only matters while the kext isn't using it
@@ -107,9 +115,16 @@ record() {
 }
 
 install() {
+    local copy="$DIR/ryzen-watchdog.sh"
+    not_root
     need_kext
     mkdir -p "$DIR" "$HOME/Library/LaunchAgents"
-    cat "$0" > "$DIR/ryzen-watchdog.sh" || exit 1
+    # Through a temporary file, because $0 may be the installed copy itself.
+    if ! cat "$0" > "$copy.new" || ! [ -s "$copy.new" ] || ! mv -f "$copy.new" "$copy"; then
+        rm -f "$copy.new"
+        echo "Could not copy the script. Nothing was changed."
+        exit 1
+    fi
     cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -120,7 +135,7 @@ install() {
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/bash</string>
-		<string>$DIR/ryzen-watchdog.sh</string>
+		<string>$copy</string>
 		<string>record</string>
 	</array>
 	<key>RunAtLoad</key>
@@ -130,7 +145,9 @@ install() {
 PLIST
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
     record
-    if launchctl bootstrap "gui/$(id -u)" "$AGENT"; then
+    # Right after a bootout, macOS sometimes needs a moment.
+    if launchctl bootstrap "gui/$(id -u)" "$AGENT" 2>/dev/null ||
+       { sleep 2; launchctl bootstrap "gui/$(id -u)" "$AGENT"; }; then
         echo "Installed. One line is saved per boot, at login. Nothing keeps running."
         echo "macOS may say that a background item was added; that is this."
     else
@@ -141,6 +158,7 @@ PLIST
 
 uninstall() {
     local answer
+    not_root
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null
     rm -f "$AGENT" "$DIR/ryzen-watchdog.sh" "$LASTBOOT"
     if [ -f "$HISTORY" ]; then
@@ -178,12 +196,13 @@ test_watchdog() {
         exit 0
     fi
     sync
-    if sudo sysctl debug.amdryzenwatchdog_test=1 >/dev/null; then
-        sync
+    sudo sysctl debug.amdryzenwatchdog_test=1 >/dev/null
+    load
+    if [[ "$(prop "Watchdog")" == "Test running"* ]]; then
         echo "Signal stopped. The reset should come within $timeout seconds."
         echo "If nothing happens after that, the watchdog doesn't work here: restart normally."
     else
-        echo "Could not start the test."
+        echo "Could not start the test, nothing was changed."
         exit 1
     fi
 }

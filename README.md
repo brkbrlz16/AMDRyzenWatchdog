@@ -28,7 +28,7 @@ macOS normally gets the first chance and can save its panic log.
 
 | Machine | CPU | macOS | Result |
 |---|---|---|---|
-| Huawei MateBook 16 | Ryzen 7 5800H | 26.7.1 Tahoe | Reset reason, sleep and wake, and the watchdog test all work |
+| Huawei MateBook 16 | Ryzen 7 5800H | 26.7.1 Tahoe | Reset reason, watchdog test, and an 8-hour sleep with background wakes all work |
 
 If you try it on something else, please open an issue with the script's output,
 whether it works or not.
@@ -87,6 +87,8 @@ Otherwise the reason is lost.
   Freezes before that are not covered.
 - Stopped during sleep, shutdown and restart. A freeze while going to sleep, or
   in the first moments of waking, is not covered.
+- Also paused during background wakes with the screen off (Power Nap,
+  "DarkWake"). macOS only tells kexts like this one about full wakes.
 - If only the screen is frozen and the kernel still runs, it does nothing. That
   is macOS's own watchdog's job.
 - If macOS freezes on every boot, the machine keeps restarting until you pick
@@ -118,6 +120,9 @@ It stays off, and says why, if:
 - **Forced power-off:** on some laptops the embedded controller cuts the power
   itself. The chipset then records the same reason as for a normal shutdown
   (seen on a Huawei MateBook 16). The clean shutdown line tells them apart.
+- **Dual boot:** the reason belongs to whatever ran last. If you came from
+  Windows, it describes how Windows ended, while the clean shutdown line is
+  about the last macOS session.
 - **Old reasons:** some bits may stay set until software clears them. Linux
   does that at every boot; this kext doesn't. If several reasons are shown,
   some may be old.

@@ -35,7 +35,7 @@
 #define super IOService
 OSDefineMetaClassAndStructors(AMDRyzenWatchdog, IOService)
 
-static const char *const kVersion = "0.2.1";
+static const char *const kVersion = "0.2.2";
 
 static constexpr uint64_t kSecond    = 1000000000ULL;
 static constexpr uint32_t kTestValue = 1;
@@ -285,11 +285,6 @@ const char *AMDRyzenWatchdog::findProblem() {
 }
 
 void AMDRyzenWatchdog::setupWatchdog() {
-    if (const char *problem = findProblem()) {
-        setProperty("Watchdog", problem);
-        return;
-    }
-
     hwMap    = mapFch(true);
     workLoop = IOWorkLoop::workLoop();
     timer    = IOTimerEventSource::timerEventSource(this, timerFired);
@@ -297,19 +292,31 @@ void AMDRyzenWatchdog::setupWatchdog() {
         setProperty("Watchdog", "Not started: out of memory");
         return;
     }
-    // Without the sleep messages it could reset a sleeping machine.
-    if (!registerPrioritySleepWakeInterest(powerEvent, this)) {
+
+    // Without the sleep messages it could reset a sleeping machine. Ask for them
+    // before the checks, so a sleep that begins during the checks is noticed.
+    IONotifier *notifier = registerPrioritySleepWakeInterest(powerEvent, this);
+    if (!notifier) {
         setProperty("Watchdog", "Not started: no sleep and shutdown messages");
         return;
     }
+    if (const char *problem = findProblem()) {
+        notifier->remove();
+        setProperty("Watchdog", problem);
+        return;
+    }
+
+    // From here on macOS holds pointers into this kext, so it must never be
+    // unloaded. This reference is never released.
+    retain();
 
     IOLockLock(lock);
     ready = true;
-    armLocked();
-    const bool ok = running;
+    armLocked();            // does nothing if asleep; resume() then starts it
+    const bool usable = ready;
     IOLockUnlock(lock);
 
-    if (ok) {
+    if (usable) {
         gInstance = this;
         sysctl_register_oid(&sysctl__debug_amdryzenwatchdog_test);
     }
