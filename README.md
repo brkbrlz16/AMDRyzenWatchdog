@@ -131,7 +131,6 @@ If macOS freezes on every start, the machine will keep restarting. Pick another 
 
 Replace the kext and the script with the new ones. The new kext comes with the default settings, so set `EnableWatchdog` again if you use it. If you use the history, run `bash ryzen-watchdog.sh install` again.
 
-Version 0.2.3 only changed the script and this page. The kext is the same as in 0.2.2 and still says 0.2.2.
 
 ## Questions
 
