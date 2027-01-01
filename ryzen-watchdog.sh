@@ -16,6 +16,7 @@ DIR="$HOME/Library/Application Support/AMDRyzenWatchdog"
 HISTORY="$DIR/history.txt"
 LASTBOOT="$DIR/last-boot"
 REPORTS="/Library/Logs/DiagnosticReports"
+COPY="$REPORTS/.contents.panic"
 
 # Reads the kext's entry into $OUT. prop NAME prints one value from it.
 load() { OUT=$(ioreg -rw0 -d1 -c AMDRyzenWatchdog); [ -n "$OUT" ]; }
@@ -46,18 +47,47 @@ ran_out() { [ "$2" = no ] && case "$1" in *"hardware watchdog timer ran out"*) t
 
 boot_time() { sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p'; }
 
-# The newest crash report. macOS moves the ones it has sent to Apple to Retired.
-newest_report() { ls -t "$REPORTS"/*.panic "$REPORTS"/Retired/*.panic 2>/dev/null | head -1; }
+# When macOS wrote report $1. The file's own date can't be used: macOS changes it
+# later. The name has the right time, or else the first line of the report. Only
+# the hidden copy has neither, and macOS leaves its date alone.
+report_time() {
+    local stamp
+    stamp=$(printf '%s\n' "${1##*/}" |
+        sed -n 's/.*\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]-[0-9]\{6\}\).*/\1/p')
+    [ -n "$stamp" ] || stamp=$(head -1 "$1" 2>/dev/null | LC_ALL=C sed -n \
+        's/.*"timestamp" *: *"\([0-9-]\{10\}\) \([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\).*/\1-\2\3\4/p')
+    if [ -n "$stamp" ]; then
+        date -j -f '%Y-%m-%d-%H%M%S' "$stamp" +%s 2>/dev/null
+    elif [ "$1" = "$COPY" ]; then
+        stat -f %m "$1" 2>/dev/null
+    fi
+}
 
-# The report about the last restart. macOS can only write it after the machine
-# has started again, so an older file is about an earlier crash.
+# "time path" of the newest crash report. macOS moves the ones it has sent to
+# Apple to Retired, and deletes reports after a while, but keeps a hidden copy of
+# the last one. The copy is only used when the normal report is gone.
+newest_report() {
+    local file time best=0 path=""
+    for file in "$REPORTS"/*.panic "$REPORTS"/Retired/*.panic; do
+        [ -f "$file" ] || continue
+        time=$(report_time "$file")
+        [ "${time:-0}" -gt "$best" ] && best=$time path=$file
+    done
+    if [ -s "$COPY" ]; then
+        time=$(report_time "$COPY")
+        [ "${time:-0}" -gt $((best + 300)) ] && best=$time path=$COPY
+    fi
+    [ -n "$path" ] && printf '%s %s\n' "$best" "$path"
+}
+
+# The same, but only if it is about the last restart. macOS can't write a report
+# before the machine has started again, so an older one is about an earlier crash.
 last_report() {
-    local file boot saved
-    file=$(newest_report)
+    local newest boot
+    newest=$(newest_report)
     boot=$(boot_time)
-    [ -n "$file" ] && [ -n "$boot" ] || return 1
-    saved=$(stat -f %m "$file" 2>/dev/null)
-    [ "${saved:-0}" -ge $((boot - 30)) ] && printf '%s\n' "$file"
+    [ -n "$newest" ] && [ -n "$boot" ] && [ "${newest%% *}" -ge $((boot - 30)) ] &&
+        printf '%s\n' "$newest"
 }
 
 # The panic text, from "panic(cpu" on, one line per line. In the file it is
@@ -84,10 +114,11 @@ crash_kexts() {
 
 is_hardware() { case "$1" in *"): Machine Check at "*|*"Machine-check capabilities:"*) true ;; *) false ;; esac; }
 
+# $1 is "time path"
 describe_crash() {
-    local file="$1" text message task kexts own
+    local file="${1#* }" text message task kexts own
     text=$(panic_text "$file")
-    echo "  Saved: $(date -r "$(stat -f %m "$file")" '+%Y-%m-%d %H:%M')"
+    echo "  Saved: $(date -r "${1%% *}" '+%Y-%m-%d %H:%M')"
     if [ -z "$text" ]; then
         echo "  This script could not read it. Open it yourself:"
         echo "  $file"
@@ -127,6 +158,8 @@ describe_crash() {
         echo "  The report names no kexts."
     fi
     echo "  Full report: $file"
+    [ "$file" = "$COPY" ] && echo "  (a hidden copy that macOS keeps; the normal report is gone)"
+    return 0
 }
 
 crash() {
@@ -248,7 +281,7 @@ record() {
     fi
     if [ -n "$report" ]; then
         text="$text, crash report saved"
-        is_hardware "$(panic_text "$report")" && text="$text (looks like a hardware fault)"
+        is_hardware "$(panic_text "${report#* }")" && text="$text (looks like a hardware fault)"
     fi
     mkdir -p "$DIR"
     echo "${when:-unknown time}  $text  [$(prop "Last reset raw")]" >> "$HISTORY"

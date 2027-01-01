@@ -155,6 +155,7 @@ Version 0.2.3 only changed the script and this page. The kext is the same as in 
 - **The automatic restart needs** AMD's chipset device `1022:790b`, revision 0x51 or newer. Once on, the watchdog also answers at `0xFEB00000`, so the kext stays off if another PCI device uses that address. If the chipset refuses the change, the original values are put back.
 - **Sleep:** the watchdog is stopped for sleep, shutdown and restart. It starts again only on a full wake, because macOS doesn't tell kexts like this one about background wakes.
 - **Crash reports** are read from `/Library/Logs/DiagnosticReports`. You need an administrator account for that.
+- **Old crash reports:** macOS deletes them after a while, but keeps a hidden copy of the last one (`.contents.panic`). The script uses it when the normal report is gone.
 - **RyzenResetReason 0.1** was the first version of this kext. Remove it if you still have it.
 
 ### Build it yourself
