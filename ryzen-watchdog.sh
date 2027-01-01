@@ -1,18 +1,21 @@
 #!/bin/bash
 #
-# ryzen-watchdog.sh - shows what AMDRyzenWatchdog.kext found, in plain English.
+# ryzen-watchdog.sh - shows why this machine last reset, and what crashed, in plain English.
 #
 #   bash ryzen-watchdog.sh              why the machine last reset, and the watchdog's state
+#   bash ryzen-watchdog.sh crash        show the newest crash report, even an old one
 #   bash ryzen-watchdog.sh install      save one line per boot, at every login
 #   bash ryzen-watchdog.sh history      show the saved lines
 #   bash ryzen-watchdog.sh uninstall    remove what install added
 #   bash ryzen-watchdog.sh test         prove the watchdog works: RESETS THE MACHINE
 
+VERSION="0.2.3"
 LABEL="com.brkbrlz16.AMDRyzenWatchdog.history"
 AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
 DIR="$HOME/Library/Application Support/AMDRyzenWatchdog"
 HISTORY="$DIR/history.txt"
 LASTBOOT="$DIR/last-boot"
+REPORTS="/Library/Logs/DiagnosticReports"
 
 # Reads the kext's entry into $OUT. prop NAME prints one value from it.
 load() { OUT=$(ioreg -rw0 -d1 -c AMDRyzenWatchdog); [ -n "$OUT" ]; }
@@ -36,6 +39,108 @@ clean_shutdown() {
 # True if the watchdog did the reset: $1 is the reason, $2 what clean_shutdown said
 FROZEN="because macOS was frozen (or the watchdog test was run)"
 ran_out() { [ "$2" = no ] && case "$1" in *"hardware watchdog timer ran out"*) true ;; *) false ;; esac; }
+
+# ---------------------------------------------------------------------------
+# Crash reports (kernel panics), written by macOS itself
+# ---------------------------------------------------------------------------
+
+boot_time() { sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p'; }
+
+# The newest crash report. macOS moves the ones it has sent to Apple to Retired.
+newest_report() { ls -t "$REPORTS"/*.panic "$REPORTS"/Retired/*.panic 2>/dev/null | head -1; }
+
+# The report about the last restart. macOS can only write it after the machine
+# has started again, so an older file is about an earlier crash.
+last_report() {
+    local file boot saved
+    file=$(newest_report)
+    boot=$(boot_time)
+    [ -n "$file" ] && [ -n "$boot" ] || return 1
+    saved=$(stat -f %m "$file" 2>/dev/null)
+    [ "${saved:-0}" -ge $((boot - 30)) ] && printf '%s\n' "$file"
+}
+
+# The panic text, from "panic(cpu" on, one line per line. In the file it is
+# usually one long line with \n in it.
+panic_text() {
+    LC_ALL=C awk '
+        !on { at = index($0, "panic(cpu"); if (!at) next; on = 1; $0 = substr($0, at) }
+        { gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\\\//, "/"); print }
+    ' "$1" 2>/dev/null
+}
+
+# "name version" of every kext in the crash, without the ones they depend on
+crash_kexts() {
+    LC_ALL=C awk '
+        /Kernel Extensions in backtrace:/ { on = 1; next }
+        !on || /dependency/ { next }
+        /^[ \t]*[A-Za-z0-9._-]+\([^)]*\)\[/ {
+            sub(/^[ \t]*/, ""); sub(/\)\[.*/, ""); sub(/\(/, " ")
+            if (!seen[$0]++) print
+            next
+        }
+        { exit }'
+}
+
+is_hardware() { case "$1" in *"): Machine Check at "*|*"Machine-check capabilities:"*) true ;; *) false ;; esac; }
+
+describe_crash() {
+    local file="$1" text message task kexts own
+    text=$(panic_text "$file")
+    echo "  Saved: $(date -r "$(stat -f %m "$file")" '+%Y-%m-%d %H:%M')"
+    if [ -z "$text" ]; then
+        echo "  This script could not read it. Open it yourself:"
+        echo "  $file"
+        return
+    fi
+    message=$(printf '%s\n' "$text" | LC_ALL=C sed -n -e '1s/^panic(cpu [^)]*): *//' -e '1s/, registers: *$//' -e 1p | cut -c 1-300)
+    task=$(printf '%s\n' "$text" | LC_ALL=C sed -n 's/^Panicked task .* pid [0-9]*: *//p' | head -1)
+    echo "  What macOS said: $message"
+    if is_hardware "$text"; then
+        echo "  In plain words: this looks like a HARDWARE FAULT. The processor itself reported an"
+        echo "  error. Common causes are an unstable undervolt or overclock, bad memory, or heat."
+    else
+        case "$message" in
+            *"watchdog timeout"*"WindowServer"*)
+                echo "  In plain words: the screen froze (WindowServer, the part of macOS that draws it, stopped"
+                echo "  answering), so macOS restarted the machine. The graphics driver is the usual suspect." ;;
+            *"watchdog timeout"*)
+                echo "  In plain words: a part of macOS stopped answering, so macOS restarted the machine." ;;
+            *"Kernel trap at"*)
+                echo "  In plain words: a driver or macOS itself did something invalid, so macOS stopped." ;;
+        esac
+    fi
+    [ -n "$task" ] && echo "  Running at that moment: $task"
+    kexts=$(printf '%s\n' "$text" | crash_kexts)
+    own=$(printf '%s\n' "$kexts" | grep -v '^com\.apple\.')
+    if [ -n "$own" ]; then
+        echo "  Added kexts involved:"
+        printf '%s\n' "$own" | sed 's/^/    - /'
+    fi
+    if [ -n "$kexts" ] && [ "$kexts" != "$own" ]; then
+        echo "  Apple kexts involved:"
+        printf '%s\n' "$kexts" | grep '^com\.apple\.' | sed 's/^/    - /'
+    fi
+    if [ -n "$kexts" ]; then
+        echo "  A kext on this list was part of the crash, but isn't always the cause of it."
+    else
+        echo "  The report names no kexts."
+    fi
+    echo "  Full report: $file"
+}
+
+crash() {
+    local file
+    file=$(newest_report)
+    if [ -n "$file" ]; then
+        echo "Newest crash report on this machine:"
+        describe_crash "$file"
+    elif [ -d "$REPORTS" ] && ! [ -r "$REPORTS" ]; then
+        echo "Crash reports can only be read from an administrator account."
+    else
+        echo "There are no crash reports on this machine."
+    fi
+}
 
 # The history belongs to a user, so root would put it in the wrong place.
 not_root() {
@@ -61,7 +166,7 @@ need_kext() {
 }
 
 show() {
-    local reason clean state
+    local reason clean state report
     need_kext
     reason=$(prop "Last reset")
     clean=$(clean_shutdown)
@@ -69,8 +174,15 @@ show() {
     echo "Why the machine last reset or powered off:"
     printf '%s\n' "$reason" | awk '{ n = split($0, r, "; "); for (i = 1; i <= n; i++) print "  - " r[i] }'
     [ -n "$(prop "Last reset note")" ] && echo "  Note: $(prop "Last reset note")."
+    report=$(last_report)
     if ran_out "$reason" "$clean"; then
         echo "  That happened $FROZEN."
+    elif [ -n "$report" ]; then
+        if [ "$clean" = yes ]; then
+            echo "  macOS crashed (kernel panic) while it was shutting down."
+        else
+            echo "  macOS crashed (kernel panic)."
+        fi
     else
         case "$clean" in
             yes) echo "  macOS shut down cleanly before that." ;;
@@ -79,6 +191,21 @@ show() {
         esac
     fi
     echo
+    if [ -n "$report" ]; then
+        echo "Crash report:"
+        describe_crash "$report"
+        echo
+    elif [ -d "$REPORTS" ] && ! [ -r "$REPORTS" ]; then
+        echo "Crash report: can only be read from an administrator account."
+        echo
+    elif ran_out "$reason" "$clean"; then
+        echo "Crash report: none. macOS was too stuck to save one, which is normal after a"
+        echo "watchdog reset."
+        echo
+    elif [ "$clean" = no ]; then
+        echo "Crash report: none found. If you only just logged in, try again in a minute."
+        echo
+    fi
     echo "Watchdog: $state"
     case "$state" in Off*|"Not started"*) ;; *)
         echo "  Signal every $(prop "Signal seconds") s, reset after $(prop "Timeout seconds") s without one"
@@ -91,23 +218,37 @@ show() {
     case "$state" in Running*) ;; *) echo "  Hardware: $(prop "Watchdog hardware")" ;; esac
     echo
     echo "Raw values: $(prop "Last reset raw"), $(prop "Watchdog raw")"
-    echo "Kext version: $(prop "Version")"
+    echo "Kext version: $(prop "Version"), script version: $VERSION"
 }
 
-# Adds the current boot to the history, once.
+# Adds the current boot to the history, once. "record wait" is what runs at
+# login: macOS may still be writing the crash report then, so after a bad
+# shutdown it gives macOS up to a minute.
 record() {
-    local boot sec when text clean
+    local boot sec when text clean report tries=0
     load && [ "$(prop "Status")" = "OK" ] || return 1
     boot=$(sysctl -n kern.bootsessionuuid)
     [ -n "$boot" ] && [ "$boot" = "$(cat "$LASTBOOT" 2>/dev/null)" ] && return 0
-    sec=$(sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p')
+    sec=$(boot_time)
     when=$(date -r "${sec:-0}" '+%Y-%m-%d %H:%M' 2>/dev/null)
     text=$(prop "Last reset")
     clean=$(clean_shutdown)
+    report=$(last_report)
+    while [ "${1:-}" = wait ] && [ "$clean" = no ] && [ -z "$report" ] && [ $tries -lt 12 ]; do
+        sleep 5
+        tries=$((tries + 1))
+        report=$(last_report)
+    done
     if ran_out "$text" "$clean"; then
         text="$text $FROZEN"
+    elif [ -n "$report" ]; then
+        text="$text, macOS crashed"
     elif [ "$clean" = no ]; then
         text="$text, but macOS did NOT shut down cleanly"
+    fi
+    if [ -n "$report" ]; then
+        text="$text, crash report saved"
+        is_hardware "$(panic_text "$report")" && text="$text (looks like a hardware fault)"
     fi
     mkdir -p "$DIR"
     echo "${when:-unknown time}  $text  [$(prop "Last reset raw")]" >> "$HISTORY"
@@ -137,6 +278,7 @@ install() {
 		<string>/bin/bash</string>
 		<string>$copy</string>
 		<string>record</string>
+		<string>wait</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -209,10 +351,11 @@ test_watchdog() {
 
 case "${1:-}" in
     "")        show ;;
+    crash)     crash ;;
     install)   install ;;
     uninstall) uninstall ;;
     history)   history ;;
     test)      test_watchdog ;;
-    record)    record ;;
-    *)         sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    record)    record "${2:-}" ;;
+    *)         sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

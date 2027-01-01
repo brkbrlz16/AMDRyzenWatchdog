@@ -1,135 +1,165 @@
 # AMDRyzenWatchdog
 
-A small kext for AMD Ryzen hackintoshes that does two things:
+**Did your AMD Ryzen hackintosh restart, switch off or freeze, and you don't know why?** This tells you, in plain English.
 
-1. **Tells you why the machine last reset or powered off.** The chipset records
-   the cause; the kext reads it once at boot and shows it as plain text.
-2. **Restarts the machine when macOS is completely frozen** (optional, off by
-   default), using the watchdog timer built into AMD's chipset.
+It can also restart the machine by itself when macOS freezes completely, so you don't have to hold the power button. That part is optional and off until you turn it on.
 
-No dependencies. Lilu is not needed.
+## What you get
 
-## Why a watchdog, if macOS has one?
+After a crash, you run one command and see something like this:
 
-macOS's own watchdog is software. It catches a stuck WindowServer (most GPU
-driver freezes) and restarts with a panic log. If the kernel itself is frozen,
-that software can't run either, and the machine sits there until you hold the
-power button. The hardware timer keeps counting regardless.
+```
+Why the machine last reset or powered off:
+  - Restart by software (0x06)
+  macOS crashed (kernel panic).
 
-The default timeout is longer than macOS's own (about 95 to 120 seconds), so
-macOS normally gets the first chance and can save its panic log.
+Crash report:
+  Saved: 2026-12-19 15:23
+  What macOS said: Kernel trap at 0xffffff7fa8b24f1b, type 14=page fault
+  In plain words: a driver or macOS itself did something invalid, so macOS stopped.
+  Running at that moment: WindowServer
+  Added kexts involved:
+    - org.ChefKiss.NootedRed 1.3.5
+  A kext on this list was part of the crash, but isn't always the cause of it.
+```
 
-## Requirements
+There are two parts:
 
-- AMD Zen processor (family 17h or newer). On anything else it does nothing.
-- macOS 10.15 or newer. Developed on macOS 26 Tahoe.
+- **The kext** (a small driver) reads the reset reason that the AMD chipset keeps. It reads it once, when macOS starts.
+- **The script** shows that reason as text, and looks for the crash report macOS may have saved.
 
-## Tested on
+With the optional restart turned off, the kext only reads. It changes nothing on your machine.
 
-| Machine | CPU | macOS | Result |
-|---|---|---|---|
-| Huawei MateBook 16 | Ryzen 7 5800H | 26.7.1 Tahoe | Reset reason, watchdog test, and an 8-hour sleep with background wakes all work |
+## What you need
 
-If you try it on something else, please open an issue with the script's output,
-whether it works or not.
+- An AMD Ryzen processor (any generation), or another AMD processor based on Zen
+- macOS 10.15 or newer
+- OpenCore
+
+You don't need Lilu or any other kext.
 
 ## Install
 
-1. Copy `AMDRyzenWatchdog.kext` to `EFI/OC/Kexts`.
-2. Add it to `Kernel -> Add` in `config.plist`. The order doesn't matter.
-3. Reboot, then run `bash ryzen-watchdog.sh`.
+1. Download the newest zip from the [Releases](https://github.com/brkbrlz16/AMDRyzenWatchdog/releases) page and unpack it.
+2. Copy `AMDRyzenWatchdog.kext` to `EFI/OC/Kexts` on your EFI partition.
+3. Add it to `config.plist`, under `Kernel` → `Add`. In [ProperTree](https://github.com/corpnewt/ProperTree), **File → OC Snapshot** does this for you. Its place in the list doesn't matter.
+4. Restart.
 
-If you used RyzenResetReason 0.1, remove it from both places. This replaces it.
+## See why it restarted
 
-Boot-arg `-ryzenwdoff` stops the kext from doing anything.
+Open Terminal, type `bash ` with a space after it, drag `ryzen-watchdog.sh` into the window and press Return.
 
-## Script
+These are all the commands:
 
 | Command | What it does |
 |---|---|
-| `bash ryzen-watchdog.sh` | Last reset reason, whether macOS shut down cleanly, watchdog state |
-| `bash ryzen-watchdog.sh install` | Saves one line per boot at login. Nothing keeps running |
-| `bash ryzen-watchdog.sh history` | Shows the saved lines |
-| `bash ryzen-watchdog.sh uninstall` | Removes what `install` added |
-| `bash ryzen-watchdog.sh test` | Proves the watchdog works by **resetting the machine** |
+| `bash ryzen-watchdog.sh` | Shows why the machine last restarted or switched off |
+| `bash ryzen-watchdog.sh crash` | Shows the newest crash report, even an old one |
+| `bash ryzen-watchdog.sh install` | Starts a history: one line is saved each time you log in |
+| `bash ryzen-watchdog.sh history` | Shows that history |
+| `bash ryzen-watchdog.sh uninstall` | Stops the history and removes what `install` added |
+| `bash ryzen-watchdog.sh test` | Tests the automatic restart. **This resets the machine** |
 
-Boots where you never log in are not saved in the history.
+Your history stays on your Mac. Nothing keeps running in the background. After a crash, the login step may take up to a minute, because it waits for macOS to save the crash report.
 
-## Turning the watchdog on
+### What the reasons mean
 
-It writes to the hardware and can reset the machine without warning, so try it
-when nothing important is open.
+| Reason | What usually happened |
+|---|---|
+| Restart by software | A normal restart, **or** a crash. The next line says which |
+| ACPI power state change | A normal shutdown. On some laptops, holding the power button also shows this |
+| Power button held for 4 seconds | Someone forced it off |
+| Overheated | It switched off to protect itself |
+| The CPU shut itself down | A crash so bad that macOS couldn't save a report |
+| Uncorrected hardware error | A hardware problem: memory, power, or an unstable undervolt or overclock |
+| The hardware watchdog timer ran out | macOS was completely frozen, and the automatic restart did its job |
+| No reason recorded | The power was lost, or the BIOS cleared the record |
 
-1. In `AMDRyzenWatchdog.kext/Contents/Info.plist`, under `IOKitPersonalities`,
-   set `EnableWatchdog` to `true`. Reboot.
-2. Run the script. It should say `Watchdog: Running`. After 30 seconds or more,
-   run it again: the seconds left at the last signal should be about 90.
-3. Run `bash ryzen-watchdog.sh test`. The machine should reset within two
-   minutes. Ideally the reason is then "The hardware watchdog timer ran out",
-   but some machines may record it differently.
+### If there is a crash report
+
+- **Look at "Added kexts involved" first.** These are the kexts you added yourself. One of them may be the cause, but not always.
+- **"HARDWARE FAULT"** means the processor itself reported an error. Undo any undervolt or overclock first, then check the memory and temperatures.
+- **No crash report** usually means that macOS was too stuck to save one, or that the power was cut.
+- When you ask for help on a forum, attach the file named under "Full report".
+
+## Automatic restart after a freeze (optional)
+
+Sometimes macOS freezes so badly that nothing works, not even the keyboard. Normally it stays like that until you hold the power button.
+
+AMD chipsets have a timer for this, called a **watchdog**. The kext tells it "I'm still alive" every 30 seconds. If macOS freezes, those signals stop, and after 120 seconds the chipset resets the machine.
+
+macOS has its own watchdog, but that is software. It handles most frozen screens and saves a crash report, but it can't run if the core of macOS is stuck. The 120 seconds are there to let macOS try first.
+
+### Turn it on
+
+Save your work first. This part writes to the hardware, and the test resets the machine.
+
+1. Open `AMDRyzenWatchdog.kext/Contents/Info.plist` on your EFI partition. Under `IOKitPersonalities` → `AMDRyzenWatchdog`, set `EnableWatchdog` to `true`.
+2. Restart and run the script. It should say `Watchdog: Running`.
+3. Close everything and run `bash ryzen-watchdog.sh test`. The machine should reset within two minutes.
+4. Run the script again. The reason should be "The hardware watchdog timer ran out", though some machines may record it differently.
+
+**After a real freeze, wait two minutes before you hold the power button.** Otherwise the reason is lost.
+
+### Settings
+
+They are in the same place as `EnableWatchdog`.
 
 | Setting | Default | Allowed |
 |---|---|---|
-| `EnableWatchdog` | `false` | `true` / `false` |
+| `EnableWatchdog` | `false` | `true` or `false` |
 | `SignalSeconds` | 30 | 5 to 300 |
-| `TimeoutSeconds` | 120 | 30 to 600, at least twice `SignalSeconds` |
+| `TimeoutSeconds` | 120 | 30 to 600, and at least twice `SignalSeconds` |
 
-Invalid times fall back to the defaults. Updating the kext replaces
-`Info.plist`, so set these again afterwards. If you use the history, also run
-`bash ryzen-watchdog.sh install` again, so it uses the new script.
+If a time isn't allowed, the defaults are used.
 
-**After a freeze, wait for the timeout before holding the power button.**
-Otherwise the reason is lost.
+### When it can't help
 
-### What it does and doesn't cover
+- In the first seconds of startup, before it is running
+- While the machine sleeps, is going to sleep, or is just waking up
+- During background wakes with the screen off (Power Nap)
+- When only the screen is frozen. macOS handles that itself
 
-- Starts a few seconds into boot, as soon as macOS has listed the PCI devices.
-  Freezes before that are not covered.
-- Stopped during sleep, shutdown and restart. A freeze while going to sleep, or
-  in the first moments of waking, is not covered.
-- Also paused during background wakes with the screen off (Power Nap,
-  "DarkWake"). macOS only tells kexts like this one about full wakes.
-- If only the screen is frozen and the kernel still runs, it does nothing. That
-  is macOS's own watchdog's job.
-- If macOS freezes on every boot, the machine keeps restarting until you pick
-  something else in the OpenCore picker.
-- A watchdog reset leaves no panic log.
+If macOS freezes on every start, the machine will keep restarting. Pick another entry in the OpenCore picker, or use the boot-arg below.
 
-### Safety checks
+## Turn it off or remove it
 
-It stays off, and says why, if:
+- **Turn it off for now:** add `-ryzenwdoff` to your boot-args. The kext then does nothing at all.
+- **Remove it:** run `bash ryzen-watchdog.sh uninstall` if you used the history, then delete the kext from `EFI/OC/Kexts` and `config.plist`.
 
-- AMD's chipset device (`1022:790b`) is missing or too old
-- another PCI device uses `0xFEB00000`, where the watchdog also appears once it
-  is switched on
-- the chipset doesn't accept the change; the original values are then put back
+## Update
 
-## What the reasons mean
+Replace the kext and the script with the new ones. The new kext comes with the default settings, so set `EnableWatchdog` again if you use it. If you use the history, run `bash ryzen-watchdog.sh install` again.
 
-| Reason | Usually means |
-|---|---|
-| Restart by software | A normal restart. **A kernel panic can look the same**, so check whether macOS shut down cleanly |
-| ACPI power state change | A normal shutdown, or the power was cut outside the chipset's control |
-| Power button held for 4 seconds | Someone forced it off |
-| Overheated | The machine was cut off to protect it |
-| The CPU shut itself down | A crash too severe for a panic log |
-| Uncorrected hardware error | Memory, power, or an unstable undervolt/overclock |
-| The hardware watchdog timer ran out | The kernel was frozen and the watchdog reset it |
-| No reason recorded | The firmware cleared it, or power was lost completely |
+Version 0.2.3 only changed the script and this page. The kext is the same as in 0.2.2 and still says 0.2.2.
 
-- **Forced power-off:** on some laptops the embedded controller cuts the power
-  itself. The chipset then records the same reason as for a normal shutdown
-  (seen on a Huawei MateBook 16). The clean shutdown line tells them apart.
-- **Dual boot:** the reason belongs to whatever ran last. If you came from
-  Windows, it describes how Windows ended, while the clean shutdown line is
-  about the last macOS session.
-- **Old reasons:** some bits may stay set until software clears them. Linux
-  does that at every boot; this kext doesn't. If several reasons are shown,
-  some may be old.
+## Questions
 
-## Build
+**Is it safe?** By default it only reads. The automatic restart writes to the chipset's timer, but only after it has checked that the chipset is supported and that no other device uses the same address. If something doesn't fit, it stays off and says why.
 
-GitHub Actions builds it on every push. Locally:
+**I use Windows too. Does that matter?** The reset reason is about whatever ran last. If that was Windows, the reason is about Windows, but "macOS shut down cleanly" is about the last time you used macOS.
+
+**It shows more than one reason.** Some may be left over from earlier restarts. Not every machine clears them.
+
+**Can it read the processor's own error records?** No. macOS clears them at startup, before any kext loads. The script finds hardware errors in the crash report instead.
+
+**Does it work on my machine?** It has been tested on the one below. If you try another, please open an issue with the script's output, whether it works or not.
+
+| Machine | Processor | macOS | Result |
+|---|---|---|---|
+| Huawei MateBook 16 | Ryzen 7 5800H | 26.7.1 Tahoe | The reset reason, the watchdog test and an 8-hour sleep with background wakes all work |
+
+## Technical details
+
+- **Processors:** AMD family 17h and newer. On anything else the kext reads nothing.
+- **The automatic restart needs** AMD's chipset device `1022:790b`, revision 0x51 or newer. Once on, the watchdog also answers at `0xFEB00000`, so the kext stays off if another PCI device uses that address. If the chipset refuses the change, the original values are put back.
+- **Sleep:** the watchdog is stopped for sleep, shutdown and restart. It starts again only on a full wake, because macOS doesn't tell kexts like this one about background wakes.
+- **Crash reports** are read from `/Library/Logs/DiagnosticReports`. You need an administrator account for that.
+- **RyzenResetReason 0.1** was the first version of this kext. Remove it if you still have it.
+
+### Build it yourself
+
+GitHub Actions builds it on every push. On a Mac with Xcode:
 
 ```
 git clone --depth 1 https://github.com/acidanthera/MacKernelSDK.git
@@ -138,11 +168,9 @@ make
 
 ## Credits
 
-- Register locations, bit meanings and the start-up order come from the Linux
-  kernel (`arch/x86/kernel/cpu/amd.c`, `drivers/watchdog/sp5100_tco.c`). No
-  code was copied.
-- [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) by Acidanthera.
-- Written with Claude (Anthropic) as AI contributor.
+- The register locations, bit meanings and start-up order come from the Linux kernel (`arch/x86/kernel/cpu/amd.c` and `drivers/watchdog/sp5100_tco.c`). No code was copied.
+- [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) by Acidanthera
+- Written with Claude (Anthropic) as AI contributor
 
 ## License
 
